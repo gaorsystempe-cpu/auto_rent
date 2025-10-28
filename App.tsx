@@ -1,5 +1,4 @@
 
-
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import HomePage from './pages/HomePage';
 import AdminPage from './pages/AdminPage';
@@ -76,7 +75,13 @@ const App: React.FC = () => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       async (_event, session) => {
         setSupabaseUser(session?.user ?? null);
-        if (session?.user) {
+        
+        if (!session) {
+          setUser(null);
+          return;
+        }
+
+        if (session.user) {
           const { data: profile, error } = await supabase
             .from('clientes')
             .select('*')
@@ -84,50 +89,33 @@ const App: React.FC = () => {
             .single();
 
           if (profile) {
-            setUser({
+            const loggedInUser: User = {
               id: profile.id,
               phone: profile.telefono,
               nombre: profile.nombre,
               role: profile.role === 'admin' ? 'admin' : 'cliente',
-            });
-          } else if (error) {
-             console.error("Error fetching profile, creating a new one:", error.message);
-             // Profile doesn't exist, let's create it
-             const nombreFromProvider = session.user.user_metadata.full_name || session.user.user_metadata.name || 'Nuevo Usuario';
-             const { data: newProfileData, error: insertError } = await supabase
-                .from('clientes')
-                .insert({
-                  id: session.user.id,
-                  email: session.user.email!,
-                  nombre: nombreFromProvider,
-                  role: 'cliente',
-                })
-                .select()
-                .single();
-              if (newProfileData) {
-                 setUser({
-                    id: newProfileData.id,
-                    phone: newProfileData.telefono,
-                    nombre: newProfileData.nombre,
-                    role: 'cliente'
-                 });
-              } else {
-                 console.error("Error creating profile:", insertError?.message);
-              }
-          }
-           
-           if (pendingBooking) {
+            };
+            setUser(loggedInUser);
+            
+            // Handle post-login navigation/actions
+            if (pendingBooking) {
                 setView({
                     name: 'home',
                     openBookingFor: pendingBooking.vehicle,
                     bookingDates: pendingBooking.dates,
                 });
                 setPendingBooking(null);
-           } else if (view.name === 'auth') {
-             setView({ name: 'home' });
-           }
-        } else {
-          setUser(null);
+            } else if (view.name === 'auth') {
+              setView({ name: 'home' });
+            }
+
+          } else {
+             // Profile must be created by the n8n workflow. If not found, it's an error.
+             console.error("User profile not found. The backend (n8n) is responsible for creating it upon first login.", error?.message);
+             // Log the user out to prevent being in a broken state
+             await supabase.auth.signOut();
+             setUser(null);
+          }
         }
       }
     );
