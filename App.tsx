@@ -1,4 +1,5 @@
 
+
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import HomePage from './pages/HomePage';
 import AdminPage from './pages/AdminPage';
@@ -90,15 +91,15 @@ const App: React.FC = () => {
               role: profile.role === 'admin' ? 'admin' : 'cliente',
             });
           } else if (error) {
-             console.error("Error fetching profile:", error.message);
+             console.error("Error fetching profile, creating a new one:", error.message);
              // Profile doesn't exist, let's create it
+             const nombreFromProvider = session.user.user_metadata.full_name || session.user.user_metadata.name || 'Nuevo Usuario';
              const { data: newProfileData, error: insertError } = await supabase
                 .from('clientes')
                 .insert({
                   id: session.user.id,
-                  telefono: session.user.phone,
-                  email: session.user.email,
-                  nombre: session.user.user_metadata.nombre || 'Nuevo Usuario',
+                  email: session.user.email!,
+                  nombre: nombreFromProvider,
                   role: 'cliente',
                 })
                 .select()
@@ -152,7 +153,7 @@ const App: React.FC = () => {
             setPendingBooking={setPendingBooking}
             />;
       case 'auth':
-        return <AuthPage setView={setView} />;
+        return <AuthPage />;
       case 'profile':
         return <ProfilePage />;
       case 'admin':

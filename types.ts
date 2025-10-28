@@ -1,8 +1,8 @@
 export interface Cliente {
   id: string;
-  email?: string; // Email is now optional
+  email?: string;
   nombre: string;
-  telefono?: string; // Phone is now optional
+  telefono: string;
   documento_tipo?: string;
   documento_num?: string;
   direccion?: string;

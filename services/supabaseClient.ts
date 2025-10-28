@@ -15,8 +15,8 @@ interface Database {
         Insert: {
           id: string;
           nombre: string;
-          telefono?: string;
           email?: string;
+          telefono: string;
           role?: 'admin' | 'cliente';
         };
         Update: Partial<Cliente>;

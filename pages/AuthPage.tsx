@@ -1,153 +1,233 @@
 import React, { useState } from 'react';
-import { View } from '../App';
 import { supabase } from '../services/supabaseClient';
 
-interface AuthPageProps {
-    setView: (view: View) => void;
-}
+// ---
+// !!! IMPORTANTE: Reemplaza estas URLs con tus webhooks reales de n8n !!!
+// ---
+// Este webhook debe:
+// 1. Recibir un `phone` y un `name`.
+// 2. Generar un código OTP (ej. 6 dígitos).
+// 3. Guardar el código y el teléfono temporalmente (en una tabla de Supabase o caché).
+// 4. Usar Evolution API para enviar el código al número de teléfono.
+// 5. Responder con un JSON de éxito, ej: { "success": true }.
+const N8N_SEND_OTP_WEBHOOK_URL = 'https://YOUR_N8N_INSTANCE/webhook/send-whatsapp-otp';
 
-const AuthPage: React.FC<AuthPageProps> = ({ setView }) => {
-    const [isLogin, setIsLogin] = useState(true);
+// Este webhook debe:
+// 1. Recibir `phone`, `otp` y `name`.
+// 2. Verificar si el OTP es correcto para ese teléfono.
+// 3. Si es correcto:
+//    a. Usar el **Supabase Admin Client** para crear o encontrar al usuario.
+//    b. Generar una sesión para ese usuario (`supabase.auth.admin.generateLink`).
+//    c. Devolver el objeto de sesión completo: { access_token, refresh_token, user }.
+// 4. Si es incorrecto, devolver un error 401.
+const N8N_VERIFY_OTP_WEBHOOK_URL = 'https://YOUR_N8N_INSTANCE/webhook/verify-whatsapp-otp';
+
+
+const AuthPage: React.FC = () => {
+    const [nombre, setNombre] = useState('');
+    const [telefono, setTelefono] = useState('');
+    const [otp, setOtp] = useState('');
     
-    const [phone, setPhone] = useState('');
-    const [password, setPassword] = useState('');
-    const [name, setName] = useState('');
-    const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
-    const [registrationSuccess, setRegistrationSuccess] = useState(false);
+    const [error, setError] = useState('');
+    const [otpSent, setOtpSent] = useState(false);
 
-    const handleSubmit = async (e: React.FormEvent) => {
+    const formatPhoneNumber = (number: string): string => {
+        let cleanNumber = number.replace(/\D/g, '');
+        if (cleanNumber.startsWith('51') && cleanNumber.length === 11) {
+             cleanNumber = cleanNumber.substring(2);
+        }
+        if (cleanNumber.length === 9) {
+            return `+51${cleanNumber}`;
+        }
+        if (number.startsWith('+')) {
+            return number;
+        }
+        return number;
+    }
+
+    const handleSendOtp = async (e: React.FormEvent) => {
         e.preventDefault();
-        setError('');
-        setLoading(true);
-        setRegistrationSuccess(false);
-
-        if (!/^\+[1-9]\d{1,14}$/.test(phone)) {
-            setError('Por favor, introduce un número de teléfono válido con el código de país (ej: +51987654321).');
-            setLoading(false);
+        if (!nombre || !telefono) {
+            setError('Por favor, ingresa tu nombre y número de teléfono.');
+            return;
+        }
+        
+        if (N8N_SEND_OTP_WEBHOOK_URL.includes('YOUR_N8N_INSTANCE')) {
+            setError('Error de configuración: La URL del webhook de n8n no ha sido configurada en el código. Por favor, actualiza el archivo pages/AuthPage.tsx.');
             return;
         }
 
-        if (isLogin) {
-            const { error } = await supabase.auth.signInWithPassword({
-                phone: phone,
-                password,
-            });
-            if (error) {
-                setError('El número de teléfono o la contraseña son incorrectos.');
-            }
-            // La navegación la maneja onAuthStateChange en App.tsx
-        } else { // Proceso de Registro
-            // 1. Generar contraseña temporal
-            const tempPassword = Math.floor(100000 + Math.random() * 900000).toString();
-
-            // 2. Registrar al usuario en Supabase
-            const { data, error: signUpError } = await supabase.auth.signUp({
-                phone: phone,
-                password: tempPassword,
-                options: {
-                    data: {
-                        nombre: name,
-                    },
-                },
+        setLoading(true);
+        setError('');
+        
+        try {
+            const formattedPhone = formatPhoneNumber(telefono);
+            const response = await fetch(N8N_SEND_OTP_WEBHOOK_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ phone: formattedPhone, name: nombre }),
             });
 
-            if (signUpError) {
-                setError(signUpError.message);
-            } else if (data.user) {
-                // 3. Llamar al webhook de n8n para enviar la contraseña por WhatsApp
-                try {
-                    // ---
-                    // URL del webhook obtenida desde variables de entorno
-                    // Se prueba con y sin el prefijo VITE_ para mayor compatibilidad
-                    // ---
-                    const N8N_WEBHOOK_URL = process.env.VITE_N8N_WEBHOOK_URL || process.env.N8N_WEBHOOK_URL;
-                    
-                    if (!N8N_WEBHOOK_URL) {
-                        console.warn("La URL del webhook de n8n no está configurada. Saltando el envío de WhatsApp.");
-                        // Aún así consideramos el registro como exitoso
-                        setRegistrationSuccess(true);
-                        setIsLogin(true);
-                        setPassword('');
-                        setLoading(false);
-                        return;
-                    }
-
-
-                    // Por seguridad, se recomienda mover esta llamada a una Supabase Edge Function
-                    // para no exponer la URL del webhook en el lado del cliente.
-                    await fetch(N8N_WEBHOOK_URL, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            phone: phone,
-                            password: tempPassword,
-                            name: name,
-                        }),
-                    });
-
-                    // 4. Actualizar la UI para el usuario
-                    setRegistrationSuccess(true);
-                    setIsLogin(true); // Cambiar a la vista de inicio de sesión
-                    setPassword('');
-                } catch (webhookError: any) {
-                    console.error("Error al llamar al webhook de n8n:", webhookError);
-                    setError("Registro exitoso, pero hubo un problema al enviar tu contraseña. Por favor, contacta a soporte.");
-                }
+            if (!response.ok) {
+                 const errorData = await response.json().catch(() => ({ message: 'Error desconocido del servidor.' }));
+                 throw new Error(errorData.message || 'No se pudo enviar el código. Verifica la conexión con n8n.');
             }
+
+            setOtpSent(true);
+        } catch (err: any) {
+            console.error('OTP Send Error:', err);
+            setError(`Error al enviar el código: ${err.message}`);
+        } finally {
+            setLoading(false);
         }
-        setLoading(false);
     };
     
+    const handleVerifyOtp = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!otp) {
+            setError('Por favor, ingresa el código que recibiste.');
+            return;
+        }
+
+        if (N8N_VERIFY_OTP_WEBHOOK_URL.includes('YOUR_N8N_INSTANCE')) {
+            setError('Error de configuración: La URL del webhook de n8n no ha sido configurada en el código. Por favor, actualiza el archivo pages/AuthPage.tsx.');
+            return;
+        }
+
+        setLoading(true);
+        setError('');
+        
+        try {
+            const formattedPhone = formatPhoneNumber(telefono);
+
+            const response = await fetch(N8N_VERIFY_OTP_WEBHOOK_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ phone: formattedPhone, otp: otp, name: nombre }),
+            });
+
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({ message: 'Error desconocido del servidor.' }));
+                throw new Error(errorData.message || 'Código incorrecto o expirado.');
+            }
+            
+            const sessionData = await response.json();
+
+            if (!sessionData.access_token || !sessionData.refresh_token) {
+                throw new Error('La respuesta del servidor n8n no es válida. No se pudo iniciar sesión.');
+            }
+
+            const { error: sessionError } = await supabase.auth.setSession({
+                access_token: sessionData.access_token,
+                refresh_token: sessionData.refresh_token,
+            });
+
+            if (sessionError) {
+                throw new Error(`Error al establecer la sesión de Supabase: ${sessionError.message}`);
+            }
+            // El listener onAuthStateChange en App.tsx se encargará del resto (crear perfil, etc.)
+        } catch (err: any) {
+            console.error('OTP Verify Error:', err);
+            setError(err.message);
+        } finally {
+             setLoading(false);
+        }
+    };
+
+    const resetForm = () => {
+        setOtpSent(false);
+        setError('');
+        setOtp('');
+    }
+
     return (
         <div className="flex justify-center items-center py-12">
-            <div className="w-full max-w-md bg-white p-8 rounded-xl shadow-lg">
-                <div className="flex border-b border-gray-200 mb-6">
-                    <button onClick={() => { setIsLogin(true); setRegistrationSuccess(false); setError(''); }} className={`flex-1 py-2 font-semibold ${isLogin ? 'text-primary border-b-2 border-primary' : 'text-neutral-500'}`}>Iniciar Sesión</button>
-                    <button onClick={() => { setIsLogin(false); setRegistrationSuccess(false); setError(''); }} className={`flex-1 py-2 font-semibold ${!isLogin ? 'text-primary border-b-2 border-primary' : 'text-neutral-500'}`}>Registrarse</button>
+            <div className="w-full max-w-sm bg-white p-8 rounded-xl shadow-lg">
+                <div className="text-center">
+                    <h2 className="text-2xl font-bold text-neutral-800 mb-2">
+                        {otpSent ? 'Verifica tu Número' : 'Accede para Continuar'}
+                    </h2>
+                    <p className="text-neutral-600 mb-8">
+                        {otpSent 
+                            ? `Ingresa el código de 6 dígitos enviado por WhatsApp a ${formatPhoneNumber(telefono)}` 
+                            : 'Ingresa tus datos para enviarte un código de acceso.'}
+                    </p>
                 </div>
-
-                {registrationSuccess && (
-                    <div className="bg-green-100 border-l-4 border-green-500 text-green-700 p-4 mb-6 rounded-md" role="alert">
-                        <p className="font-bold">¡Registro Exitoso!</p>
-                        <p>Hemos enviado una contraseña a tu WhatsApp. Úsala para iniciar sesión.</p>
-                    </div>
-                )}
                 
-                <h2 className="text-2xl font-bold text-center mb-6">{isLogin ? '¡Bienvenido de Nuevo!' : 'Crear una Cuenta'}</h2>
-                <form onSubmit={handleSubmit} className="space-y-6">
-                    {!isLogin && (
+                {error && <p className="text-red-500 text-sm mb-4 bg-red-50 p-3 rounded-md text-center">{error}</p>}
+                
+                {!otpSent ? (
+                    <form onSubmit={handleSendOtp} className="space-y-4">
                         <div>
-                            <label htmlFor="name" className="block text-sm font-medium text-neutral-700">Nombre Completo</label>
-                            <input id="name" type="text" value={name} onChange={e => setName(e.target.value)} required className="mt-1 block w-full rounded-md border-neutral-300 shadow-sm focus:border-primary focus:ring-primary p-2" />
+                            <label htmlFor="nombre" className="block text-sm font-medium text-neutral-700">Nombre Completo</label>
+                            <input 
+                                id="nombre"
+                                type="text" 
+                                value={nombre}
+                                onChange={(e) => setNombre(e.target.value)}
+                                placeholder="Ej: Juan Pérez"
+                                required
+                                className="mt-1 block w-full rounded-md border-neutral-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm p-2"
+                            />
                         </div>
-                    )}
-                    <div>
-                        <label htmlFor="phone" className="block text-sm font-medium text-neutral-700">Número de Teléfono</label>
-                        <input 
-                            id="phone" 
-                            type="tel" 
-                            value={phone} 
-                            onChange={e => setPhone(e.target.value)} 
-                            required 
-                            placeholder="+51987654321"
-                            className="mt-1 block w-full rounded-md border-neutral-300 shadow-sm focus:border-primary focus:ring-primary p-2" />
-                    </div>
-                    {isLogin && (
                         <div>
-                            <label htmlFor="password"className="block text-sm font-medium text-neutral-700">Contraseña</label>
-                            <input id="password" type="password" value={password} onChange={e => setPassword(e.target.value)} required className="mt-1 block w-full rounded-md border-neutral-300 shadow-sm focus:border-primary focus:ring-primary p-2" />
+                            <label htmlFor="telefono" className="block text-sm font-medium text-neutral-700">Número de WhatsApp</label>
+                             <input 
+                                id="telefono"
+                                type="tel" 
+                                value={telefono}
+                                onChange={(e) => setTelefono(e.target.value)}
+                                placeholder="987 654 321"
+                                required
+                                className="mt-1 block w-full rounded-md border-neutral-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm p-2"
+                            />
+                             <p className="text-xs text-neutral-500 mt-1">Se antepondrá el código de Perú (+51) si no se especifica.</p>
                         </div>
-                    )}
-
-                    {error && <p className="text-red-500 text-sm text-center">{error}</p>}
-
-                    <div>
-                        <button type="submit" disabled={loading} className="w-full bg-primary text-white py-2 px-4 rounded-md hover:bg-red-700 font-semibold transition-colors disabled:bg-neutral-400">
-                            {loading ? 'Procesando...' : isLogin ? 'Iniciar Sesión' : 'Registrarse y Recibir Contraseña'}
+                        <button 
+                            type="submit"
+                            disabled={loading}
+                            className="w-full flex items-center justify-center bg-primary text-white py-3 px-4 rounded-lg hover:bg-red-700 font-semibold transition-colors disabled:bg-neutral-400"
+                        >
+                            {loading ? 'Enviando...' : 'Enviar Código'}
                         </button>
-                    </div>
-                </form>
+                    </form>
+                ) : (
+                    <form onSubmit={handleVerifyOtp} className="space-y-4">
+                        <div>
+                            <label htmlFor="otp" className="block text-sm font-medium text-neutral-700">Código de 6 dígitos</label>
+                            <input 
+                                id="otp"
+                                type="text"
+                                inputMode="numeric"
+                                pattern="\\d{6}"
+                                maxLength={6}
+                                value={otp}
+                                onChange={(e) => setOtp(e.target.value)}
+                                required
+                                className="mt-1 block w-full rounded-md border-neutral-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm p-3 text-center text-2xl tracking-[.5em]"
+                            />
+                        </div>
+                         <button 
+                            type="submit"
+                            disabled={loading}
+                            className="w-full flex items-center justify-center bg-primary text-white py-3 px-4 rounded-lg hover:bg-red-700 font-semibold transition-colors disabled:bg-neutral-400"
+                        >
+                            {loading ? 'Verificando...' : 'Verificar y Continuar'}
+                        </button>
+                        <button 
+                            type="button"
+                            onClick={resetForm}
+                            className="w-full text-center text-sm text-neutral-600 hover:text-primary mt-2"
+                        >
+                            Cambiar número
+                        </button>
+                    </form>
+                )}
+
+                <p className="text-xs text-neutral-500 mt-6 text-center">
+                    Al continuar, aceptas nuestros Términos de Servicio y Política de Privacidad.
+                </p>
             </div>
         </div>
     );
