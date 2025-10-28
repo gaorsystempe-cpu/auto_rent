@@ -1,0 +1,5 @@
+{
+  "name": "Fapi's Rent a Car",
+  "description": "Plataforma web de Fapi's Rent a Car para el alquiler de autos, que permite a los usuarios buscar vehículos, hacer reservaciones y gestionar sus reservas. Incluye un panel de administración para la gestión de la flota.",
+  "requestFramePermissions": []
+}
